@@ -95,9 +95,40 @@ test("rich editor round-trips and maps carets exactly", { skip: !CHROME || typeo
       const reply = await send("Runtime.evaluate", { expression: "window.__results", returnByValue: true });
       return reply.result?.result?.value;
     });
-    ws.close();
     assert.deepEqual(results.failures, [], `${results.fail} failing checks`);
     assert.ok(results.pass > 50, "expected the suite to run");
+    // Exercise the actual clipboard listener and print frame against a fresh diary.
+    await send("Page.navigate", { url: `http://127.0.0.1:${port}/` });
+    const evaluate = async (expression) => {
+      const reply = await send("Runtime.evaluate", { expression, returnByValue: true });
+      assert.ok(!reply.result?.exceptionDetails, reply.result?.exceptionDetails?.exception?.description);
+      return reply.result?.result?.value;
+    };
+    await waitFor(() => evaluate("!!window.Circumspection && document.readyState === 'complete'"));
+    await evaluate("document.getElementById('circOpenButton').click()");
+    await waitFor(() => evaluate("document.activeElement === document.getElementById('circInput')"));
+    const pasted = "# A meal\r\n\r\n\r\nFirst **bite**.\r\n## Next\r\nThen *swallow*.";
+    const expected = "# A meal\n\nFirst **bite**.\n\n## Next\n\nThen *swallow*.";
+    const actual = await evaluate(`(() => {
+      const editor = document.getElementById('circInput');
+      const clipboardData = new DataTransfer();
+      clipboardData.setData('text/plain', ${JSON.stringify(pasted)});
+      editor.dispatchEvent(new ClipboardEvent('paste', {clipboardData, bubbles:true, cancelable:true}));
+      return [editor.value, window.Circumspection.getStore().entries[0].content];
+    })()`);
+    assert.deepEqual(actual, [expected, expected], "editable and persisted Markdown agree");
+    await evaluate("document.getElementById('circExport').click()");
+    await waitFor(() => evaluate("!!document.querySelector('.circ-export-frame')?.contentDocument?.querySelector('.leaf-text')"));
+    const views = await evaluate(`(() => {
+      const preview = document.querySelector('.circ-export-frame').contentDocument;
+      return [document.getElementById('circInput'), preview.querySelector('.leaf-text')].map(root => ({
+        blocks: Array.from(root.children, el => el.tagName + ' ' + el.textContent),
+        emphasis: Array.from(root.querySelectorAll('strong, em'), el => el.textContent)
+      }));
+    })()`);
+    const wanted = { blocks: ["H1 A meal", "P First bite.", "H2 Next", "P Then swallow."], emphasis: ["bite", "swallow"] };
+    assert.deepEqual(views, [wanted, wanted], "no blank paragraphs or lost formatting in either view");
+    ws.close();
   } finally {
     chrome.kill();
     server.kill();

@@ -1,0 +1,32 @@
+name: Circumspection
+on:
+  pull_request:
+    paths:
+      - 'circumspection*.js'
+      - 'rich-editor.js'
+      - 'index.html'
+      - 'styles.css'
+      - 'tests/diary-paste.cjs'
+      - 'tests/circumspection-leaves.test.js'
+      - 'tests/rich-editor*'
+      - '.github/workflows/circumspection.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Check paste, pagination, editor and PDF preview
+        run: |
+          export CHROME_PATH="$(command -v google-chrome)"
+          test -x "$CHROME_PATH"
+          "$CHROME_PATH" --version
+          node --test tests/diary-paste.cjs tests/circumspection-leaves.test.js tests/rich-editor-browser.test.js
