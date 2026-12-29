@@ -72,7 +72,9 @@
   const revealingEnds = new Set();
   const auditedPageBreaks = new Set();
   const transientDraftIds = new Set();
-  const circEditor = window.FilumRichText?.enhance(el.circInput, { toolbarPosition: "top" });
+  const circEditor = window.FilumRichText?.enhance(el.circInput, {
+    toolbarPosition: "top", headings: true, onPaste: handlePaste,
+  });
   if (!circEditor) return;
 
   let readyResolve;
@@ -106,7 +108,6 @@
     el.circInput.addEventListener("input", (event) => {
       if (!composing) acceptCanonicalInput(event.inputType || "insertText", false);
     });
-    el.circInput.addEventListener("paste", handlePaste);
     document.addEventListener("selectionchange", rememberCaret);
     window.addEventListener("online", () => { if (pendingSave()) persistNow(); });
     el.circField.tabIndex = -1;
@@ -658,12 +659,12 @@
     else el.circInput.focus({ preventScroll: true });
   }
 
-  function acceptCanonicalInput(inputType, forceFinalToken) {
+  function acceptCanonicalInput(inputType, forceFinalToken, importedText) {
     const entry = activeEntry();
     const directInk = store.settings.inkEffect === "none";
     if (!entry || (mode !== "writing" && !(directInk && mode === "reading"))) return;
-    let leaf = el.circInput.value;
-    const caretInLeaf = circEditor.hasFocus() ? el.circInput.selectionStart : leaf.length;
+    let leaf = importedText ?? el.circInput.value;
+    const caretInLeaf = importedText === undefined && circEditor.hasFocus() ? el.circInput.selectionStart : leaf.length;
     hideDeleteConfirmation();
     const previousContent = entry.content;
     // Write the leaf back into exactly the range it was rendered from. Pages
@@ -758,12 +759,19 @@
   }
 
   function handlePaste(event) {
-    if (store.settings.inkEffect === "none") return;
-    if (mode !== "writing") return;
-    const text = event.clipboardData?.getData("text/plain");
-    if (typeof text !== "string") return;
-    event.preventDefault();
+    if (mode !== "writing" || composing || el.circInput.readOnly) return false;
     const entry = activeEntry();
+    const text = event.clipboardData?.getData("text/plain");
+    if (!entry || !text) return false;
+    if (store.settings.inkEffect === "none") {
+      // Only import into a genuinely empty diary. A blank final leaf, a
+      // selection or a paste in the middle keeps the editor's usual behavior.
+      if (entry.content || !text.trim() || !/[\r\n]/.test(text)) return false;
+      event.preventDefault();
+      acceptCanonicalInput("insertFromPaste", true, Leaves.prepareDiaryPaste(text));
+      return true;
+    }
+    event.preventDefault();
     const start = entry.content.length;
     entry.content += text;
     entry.updatedAt = now();
@@ -789,6 +797,7 @@
     renderEntry();
     markStoreDirty();
     focusAppend();
+    return true;
   }
 
   function isLargePaste(text) {
@@ -1032,10 +1041,15 @@
     const pages = pagesFor(activeEntry());
     const hasNext = currentPageIndex < pages.length - 1;
     const hasPrevious = currentPageIndex > 0;
+    // A heading's Markdown prefix is invisible, so the first displayed
+    // character can have a nonzero source offset.
+    const first = el.circInput.firstElementChild;
+    const prefix = first?.dataset.diaryHeading !== undefined ? Number(first.tagName[1]) + 1 : 0;
+    const atStart = offset === 0 || offset === prefix;
 
     // Backspace at the very start of a leaf reaches back across the seam;
     // Delete at the very end reaches forward. The leaves read as one text.
-    if (event.key === "Backspace" && offset === 0 && hasPrevious) {
+    if (event.key === "Backspace" && atStart && hasPrevious) {
       event.preventDefault();
       joinAcrossSeam(-1);
       return;
@@ -1050,13 +1064,13 @@
     // browser move first; only if the caret could not move is it at an edge.
     const forward = event.key === "ArrowRight" || event.key === "ArrowDown";
     const backward = event.key === "ArrowLeft" || event.key === "ArrowUp";
-    if (!(forward && hasNext && offset === length) && !(backward && hasPrevious && offset === 0)) {
+    if (!(forward && hasNext && offset === length) && !(backward && hasPrevious && atStart)) {
       if (forward || backward) {
         const before = offset;
         requestAnimationFrame(() => {
           if (!circEditor.hasFocus() || el.circInput.selectionStart !== before) return;
           if (forward && before === el.circInput.value.length && hasNext) crossLeaf(1);
-          if (backward && before === 0 && hasPrevious) crossLeaf(-1);
+          if (backward && atStart && hasPrevious) crossLeaf(-1);
         });
       }
       return;
@@ -1104,7 +1118,11 @@
       changedInVisit = true;
       markStoreDirty();
     } else if (seamStart < seamEnd) {
-      replaceContent(seamStart, seamEnd, "");
+      // Merging a heading into the preceding paragraph removes its block
+      // marker as well. A manual turn above leaves the heading untouched.
+      const right = direction < 0 ? page : neighbour;
+      const prefix = window.FilumRichText.parseBlocks(right.text)[0]?.heading;
+      replaceContent(seamStart, seamEnd + (prefix ? prefix + 1 : 0), "");
     } else if (direction < 0 && page.start > 0) {
       replaceContent(page.start - 1, page.start, "");
       caret = page.start - 1;

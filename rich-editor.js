@@ -153,7 +153,10 @@
       }
       return { type: "list", items, lines };
     }
-    return { type: "p", lines };
+    // A short standalone ATX heading is still plain prose in task notes.
+    // Preserve its prefix in source offsets, even when hidden on the leaf.
+    const match = /^(#{1,3}) (\S.{0,199})$/u.exec(text);
+    return match ? { type: "p", lines, heading: match[1].length } : { type: "p", lines };
   }
 
   // Blocks with absolute offsets — shared with Circumspection's pagination so
@@ -229,6 +232,11 @@
         if (block.type === "pre") {
           const cls = options.preClass ? ` class="${options.preClass}"` : "";
           return `<pre${cls}><code>${escapeHtml(block.code)}</code></pre>`;
+        }
+        if (options.headings && block.heading) {
+          const tag = "h" + block.heading;
+          const title = block.lines[0].text.slice(block.heading + 1);
+          return `<${tag} data-diary-heading>${inline(title)}</${tag}>`;
         }
         if (block.type === "list") return listHtml(block.items, inline, options.listClass);
         return paragraphHtml(block.lines.map((line) => line.text), inline, options.paragraphClass);
@@ -345,6 +353,9 @@
     // container is the <p>/<div>, or null for a run of bare inline nodes.
     paragraph(container, nodes) {
       if (container) this.starts.set(container, this.out.length);
+      if (container?.matches("h1[data-diary-heading],h2[data-diary-heading],h3[data-diary-heading]") && container.textContent) {
+        this.emit("#".repeat(Number(container.tagName[1])) + " ");
+      }
       const hasContent = this.markTrailing(nodes);
       if (!hasContent) {
         const node = container || nodes[0]?.parentNode;
@@ -1024,7 +1035,7 @@
     setMarkdown(markdown) {
       const value = String(markdown || "");
       if (this.getMarkdown() === value) return false;
-      this.root.innerHTML = markdownToHtml(value);
+      this.root.innerHTML = markdownToHtml(value, { headings: this.options.headings });
       if (this.source instanceof HTMLTextAreaElement) this.source.value = value;
       return true;
     }
