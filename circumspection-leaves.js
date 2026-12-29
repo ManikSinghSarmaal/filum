@@ -43,6 +43,40 @@
   const PARAGRAPH_GAP_LINES = 0.5;
   const UNBREAKABLE = /@\[[^\]]+\]\(filum:[a-z]+\/[a-z0-9-]+\)|\[[^\]]+\]\([^)]+\)|\*\*.+?\*\*|__.+?__|\*[^*\n]+?\*|`[^`\n]+`/g;
 
+  // Normalize only at the clipboard boundary. Preserve soft breaks and
+  // verbatim code, and never rewrite intentional spacing in stored diaries.
+  function prepareDiaryPaste(text) {
+    const blocks = [];
+    let pending = [];
+    let fenced = false;
+    const flush = () => {
+      if (pending.length) blocks.push(pending.join("\n"));
+      pending = [];
+    };
+    for (const line of text.replace(/\r\n?/g, "\n").split("\n")) {
+      if (fenced) {
+        pending.push(line);
+        if (line.trim().startsWith("```")) {
+          fenced = false;
+          flush();
+        }
+      } else if (line.startsWith("```")) {
+        flush();
+        fenced = true;
+        pending.push(line);
+      } else if (!line.trim()) {
+        flush();
+      } else if (/^#{1,3} \S/.test(line)) {
+        flush();
+        blocks.push(line);
+      } else {
+        pending.push(line);
+      }
+    }
+    flush();
+    return blocks.join("\n\n");
+  }
+
   function geometryFor(layout) {
     return LEAF_GEOMETRY[layout] || LEAF_GEOMETRY["simple-musky"];
   }
@@ -124,7 +158,8 @@
         }));
       } else {
         block.lines.forEach((line, index) => units.push({
-          kind: "line", start: segStart + line.start, end: segStart + line.end, first: index === 0, indent: 0,
+          kind: block.heading ? "heading" : "line", heading: block.heading,
+          start: segStart + line.start, end: segStart + line.end, first: index === 0, indent: 0,
         }));
       }
     }
@@ -160,13 +195,43 @@
       if (automatic) onAutoBreak?.(page.end);
     };
     open(units.length ? units[0].start : segStart);
+    // Reserve room for adjacent headings and up to two lines of body.
+    // A hand-turned leaf is a hard boundary, so look only in this segment.
+    const hasHeadings = units.some((unit) => unit.heading);
+    let following = 0;
+    let ending = 0;
+    for (let i = units.length - 1; hasHeadings && i >= 0; i -= 1) {
+      const unit = units[i];
+      if (unit.heading) {
+        const scale = [1, 1.55, 1.3, 1.12][unit.heading];
+        const width = Math.max(20, Math.floor(geometry.charsPerLine / scale));
+        unit.fixedLines = Math.ceil(wrapText(content, unit.start, unit.end, width).lines * scale);
+        unit.keep = unit.fixedLines + (following ? PARAGRAPH_GAP_LINES + following : 0);
+        // Avoid a final leaf containing only a short closing note when
+        // the whole concluding section fits comfortably on one leaf.
+        if (ending && ending + PARAGRAPH_GAP_LINES + unit.fixedLines <= budget * 0.8) {
+          unit.keep = unit.fixedLines + PARAGRAPH_GAP_LINES + ending;
+        }
+        following = unit.keep;
+        ending = Infinity;
+      } else if (ending < budget || (i && units[i - 1].heading)) {
+        const width = Math.max(20, geometry.charsPerLine - (unit.indent || 0));
+        const lines = unit.fixedLines || wrapText(content, unit.start, unit.end, width).lines;
+        following = lines === 3 ? 3 : Math.min(2, lines);
+        ending += lines + (ending ? PARAGRAPH_GAP_LINES : 0);
+      }
+    }
     for (const unit of units) {
+      if (page.filled && unit.keep && used + PARAGRAPH_GAP_LINES + unit.keep > budget) {
+        close(true);
+        open(unit.start);
+      }
       let from = unit.start;
       let firstPiece = true;
       const width = Math.max(20, geometry.charsPerLine - (unit.indent || 0));
       for (;;) {
         const gap = unit.first && firstPiece && page.filled ? PARAGRAPH_GAP_LINES : 0;
-        const cost = unit.kind === "pre" ? unit.fixedLines : wrapText(content, from, unit.end, width).lines;
+        const cost = unit.fixedLines || wrapText(content, from, unit.end, width).lines;
         const room = budget - used - gap;
         if (cost <= room || (!page.filled && (unit.kind !== "line" || cost <= budget))) {
           if (!page.filled) page.start = from;
@@ -175,7 +240,12 @@
           used += gap + cost;
           break;
         }
-        const lines = Math.floor(page.filled ? room : budget);
+        let lines = Math.floor(page.filled ? room : budget);
+        if (hasHeadings && unit.kind === "line" && page.filled && budget >= 4) {
+          // Leave two lines on either side of a paragraph break when possible.
+          if (lines === cost - 1) lines -= 1;
+          if (lines < 2) lines = 0;
+        }
         const split = unit.kind === "line" && lines >= 1
           ? wrapText(content, from, unit.end, width, lines).breakAt
           : null;
@@ -225,6 +295,7 @@
     DEFAULT_WRITING_SIZE_PX,
     SETTINGS_VERSION,
     geometryFor,
+    prepareDiaryPaste,
     migrateSettings,
     visibleLength,
     wrapText,

@@ -236,7 +236,7 @@
       sheets.push(`<section class="sheet leaf">
         <p class="leaf-label">Leaf ${leaf} of ${total}</p>
         <div class="leaf-body"><div class="leaf-text">${
-          page.text.trim() ? rich.markdownToHtml(page.text) : `<p class="leaf-blank">This leaf was left open.</p>`
+          page.text.trim() ? rich.markdownToHtml(page.text, { headings: true }) : `<p class="leaf-blank">This leaf was left open.</p>`
         }</div></div>
       </section>`);
     });
@@ -312,6 +312,16 @@ body { color: var(--ink); font-family: ${WRITING_FONT}; }
 }
 .leaf-body { flex: 1; min-height: 0; }
 .leaf-text { line-height: ${LINE_HEIGHT}; overflow-wrap: anywhere; }
+.leaf-text :is(h1, h2, h3) {
+  margin: 0 0 0.42em;
+  line-height: 1.35;
+  font-weight: 600;
+  letter-spacing: normal;
+  color: inherit;
+}
+.leaf-text h1 { font-size: 1.55em; }
+.leaf-text h2 { font-size: 1.3em; }
+.leaf-text h3 { font-size: 1.12em; }
 .leaf-text p { margin: 0 0 0.85em; }
 .leaf-text p:last-child { margin-bottom: 0; }
 .leaf-text ul, .leaf-text ol { margin: 0.45em 0 0.9em; padding-left: 1.6em; }

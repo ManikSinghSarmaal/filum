@@ -2380,6 +2380,16 @@ body.is-circumspecting > .app-shell {
   white-space: normal;
 }
 
+.circ-input.rich-surface :is(h1, h2, h3) {
+  margin: 0 0 0.42em;
+  line-height: 1.35;
+  font-weight: 600;
+  letter-spacing: normal;
+  color: inherit;
+}
+.circ-input.rich-surface h1 { font-size: 1.55em; }
+.circ-input.rich-surface h2 { font-size: 1.3em; }
+.circ-input.rich-surface h3 { font-size: 1.12em; }
 .circ-input.rich-surface p {
   margin: 0 0 0.85em;
 }
